@@ -36,6 +36,8 @@ export interface SessionSummary {
   startedAt: Date | null;
   completedAt: Date | null;
   participantAgentIds: string[];
+  /** Included so a list consumer can show a prompt preview without a per-row fetch. */
+  prompt: string | null;
 }
 
 export interface SessionContribution {
@@ -286,6 +288,7 @@ function mapSessionRow(r: SessionRow): SessionSummary {
     startedAt: r.started_at,
     completedAt: r.completed_at,
     participantAgentIds: r.participant_agent_ids ?? [],
+    prompt: r.prompt ?? null,
   };
 }
 

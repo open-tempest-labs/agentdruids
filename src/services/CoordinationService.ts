@@ -11,6 +11,7 @@ import { SessionAgentManagerImpl } from './SessionAgentManager';
 import { SessionContentManagerImpl } from './SessionContentManager';
 import { CoordinatorConcurrencyManagerImpl } from './CoordinatorConcurrencyManager';
 import { getSessionPublicationService } from './SessionPublicationService';
+import { getWorldTreeQueryService } from './WorldTreeQueryService';
 import { identityService } from './IdentityService';
 import type {
   ContributionRecord,
@@ -329,6 +330,91 @@ export function mayReadCarriedResearch(
   return (session.participantIds ?? []).includes(agentId);
 }
 
+/**
+ * A session read back from the database, as returned by
+ * WorldTreeQueryService.getSession / listSessions. Only the fields the restore
+ * mappers use are declared.
+ */
+export interface DbSessionRecord {
+  sessionId: string;
+  status: string;
+  coordinatorAgentId: string | null;
+  scenarioPrompt?: string | null;
+  prompt?: string | null;
+  participantAgentIds?: string[];
+  startedAt?: Date | string | null;
+  completedAt?: Date | string | null;
+  metadata?: Record<string, unknown> | null;
+  synthesis?: string | null;
+  contributions?: Array<{ agentId: string; content: string; description?: string | null }>;
+}
+
+const DEFAULT_TIMEOUT_MINUTES = 30;
+const DEFAULT_COORDINATION_STYLE = 'collaborative';
+
+function metaString(meta: Record<string, unknown> | null | undefined, key: string): string | undefined {
+  const v = meta?.[key];
+  return typeof v === 'string' ? v : undefined;
+}
+
+/**
+ * Map a persisted session to the lightweight shape the session LIST consumes
+ * (id, prompt, participant ids, status, timestamps). No contributions are read,
+ * so this stays one row per session — safe to run across a whole list.
+ */
+export function restoreSessionSummaryFromDb(db: DbSessionRecord): Record<string, unknown> {
+  const meta = db.metadata ?? {};
+  return {
+    id: db.sessionId,
+    coordinatorId: db.coordinatorAgentId,
+    scenarioPrompt: db.scenarioPrompt ?? db.prompt ?? '',
+    participantIds: db.participantAgentIds ?? [],
+    status: db.status,
+    startedAt: db.startedAt ?? null,
+    completedAt: db.completedAt ?? null,
+    timeoutMinutes: typeof meta['timeoutMinutes'] === 'number' ? meta['timeoutMinutes'] : DEFAULT_TIMEOUT_MINUTES,
+    coordinationStyle: metaString(meta, 'coordinationStyle') ?? DEFAULT_COORDINATION_STYLE,
+    restoredFromDb: true,
+  };
+}
+
+/**
+ * Map a persisted session to the full shape the session DETAIL view consumes,
+ * reconstructing participantTasks and finalResult from the stored contributions
+ * and synthesis.
+ *
+ * This is a faithful *record* of what was produced, not a rehydrated runnable
+ * session: live task state is not persisted, so participantTasks are marked
+ * completed and finalResult carries the assembled output rather than in-flight
+ * structure. `restoredFromDb: true` flags that distinction for any caller that
+ * needs to tell a live session from a historical one.
+ */
+export function restoreSessionFromDb(db: DbSessionRecord): Record<string, unknown> {
+  const contributions = db.contributions ?? [];
+  const synthesis =
+    db.synthesis ?? metaString(db.metadata, 'synthesis') ?? null;
+
+  return {
+    ...restoreSessionSummaryFromDb(db),
+    participantTasks: contributions.map((c) => ({
+      agentId: c.agentId,
+      task: c.description ?? '',
+      result: c.content,
+      status: 'completed',
+    })),
+    finalResult: {
+      summary: synthesis ?? '',
+      integratedContent: synthesis ?? '',
+      participantContributions: contributions.map((c) => ({
+        agentId: c.agentId,
+        contribution: c.content,
+        weight: contributions.length ? 1 / contributions.length : 0,
+      })),
+    },
+    ...(db.metadata && { metadata: db.metadata }),
+  };
+}
+
 /** How a caller asks for carried research. Ordinals are a last resort. */
 export interface CarriedStepQuery {
   /** Agent id of the producer — the addressing agents can actually know. */
@@ -543,9 +629,14 @@ export class CoordinationService {
   /**
    * Get coordination session status
    */
-  getCoordinationSession(sessionId: string): Partial<CoordinationSession> | null {
+  async getCoordinationSession(sessionId: string): Promise<Partial<CoordinationSession> | Record<string, unknown> | null> {
     const session = this.sessions.get(sessionId);
-    if (!session) return null;
+    if (!session) {
+      // Not in memory — it belongs to a prior run / another process, or the
+      // server restarted. Serve it from the durable record rather than reporting
+      // it missing, which is how completed work looked deleted after a restart.
+      return await this.restoreSessionFromDb(sessionId);
+    }
 
     // Create a serializable copy without circular references
     return {
@@ -564,6 +655,27 @@ export class CoordinationService {
       ...(session.metadata && { metadata: session.metadata })
       // Exclude sessionAgentManager and sessionContentManager to avoid circular references
     };
+  }
+
+  /**
+   * Reconstruct a completed session from the durable record when it is not in
+   * memory. Returns null only when the session truly does not exist anywhere.
+   * Best-effort: a DB error is logged and treated as "not found" rather than
+   * failing the request.
+   */
+  private async restoreSessionFromDb(sessionId: string): Promise<Record<string, unknown> | null> {
+    try {
+      const qs = getWorldTreeQueryService();
+      const db = await qs.getSession(sessionId, { includeContributions: true });
+      if (!db) return null;
+      return restoreSessionFromDb(db as unknown as DbSessionRecord);
+    } catch (error) {
+      console.warn(
+        `Failed to restore session ${sessionId} from database:`,
+        error instanceof Error ? error.message : 'Unknown error'
+      );
+      return null;
+    }
   }
 
   /**
@@ -2187,24 +2299,45 @@ CRITICAL: Only assign tasks to DRUIDs. If an Elemental's expertise is needed, as
   /**
    * List all coordination sessions
    */
-  listSessions(status?: string): any[] {
-    const sessions = Array.from(this.sessions.values());
-    const filteredSessions = status ? sessions.filter(session => session.status === status) : sessions;
+  async listSessions(status?: string): Promise<any[]> {
+    // In-memory sessions are the live ones (this run). They win over the DB copy
+    // for the same id, because they carry current state the persisted row does
+    // not. Persisted sessions fill in everything from prior runs / other
+    // processes, so the list survives a restart instead of looking empty.
+    const live = Array.from(this.sessions.values())
+      .filter((s) => !status || s.status === status)
+      .map((session) => ({
+        id: session.id,
+        coordinatorId: session.coordinatorId,
+        scenarioPrompt: session.scenarioPrompt,
+        participantIds: session.participantIds,
+        status: session.status,
+        startedAt: session.startedAt?.toISOString(),
+        completedAt: session.completedAt?.toISOString(),
+        timeoutMinutes: session.timeoutMinutes,
+        coordinationStyle: session.coordinationStyle,
+        participantTasks: session.participantTasks || [],
+        finalResult: session.finalResult,
+      }));
 
-    // Create serializable copies without circular references
-    return filteredSessions.map(session => ({
-      id: session.id,
-      coordinatorId: session.coordinatorId,
-      scenarioPrompt: session.scenarioPrompt,
-      participantIds: session.participantIds,
-      status: session.status,
-      startedAt: session.startedAt?.toISOString(),
-      completedAt: session.completedAt?.toISOString(),
-      timeoutMinutes: session.timeoutMinutes,
-      coordinationStyle: session.coordinationStyle,
-      participantTasks: session.participantTasks || [],
-      finalResult: session.finalResult
-    }));
+    const liveIds = new Set(live.map((s) => s.id));
+
+    let persisted: Array<Record<string, unknown>> = [];
+    try {
+      const qs = getWorldTreeQueryService();
+      const { sessions } = await qs.listSessions(status ? { status } : {});
+      persisted = sessions
+        .map((s) => restoreSessionSummaryFromDb(s as unknown as DbSessionRecord))
+        .filter((s) => !liveIds.has(s['id'] as string));
+    } catch (error) {
+      // The list must still return the live sessions if the DB read fails.
+      console.warn(
+        'Failed to list persisted sessions from database:',
+        error instanceof Error ? error.message : 'Unknown error'
+      );
+    }
+
+    return [...live, ...persisted];
   }
 
   /**
@@ -3346,7 +3479,15 @@ EXPECTATION: Deliver enhanced story content that seamlessly integrates technical
       startedAt: session.startedAt,
       completedAt: session.completedAt ?? null,
       participantAgentIds: session.participantIds,
-      metadata: session.metadata ?? {},
+      // timeoutMinutes and coordinationStyle have no columns and would otherwise
+      // be lost on restart, leaving a DB-restored session unable to reconstruct
+      // the shape the UI reads. They are small, stable scalars, so they ride in
+      // metadata alongside synthesis (see restoreSessionFromDb, which reads them).
+      metadata: {
+        ...(session.metadata ?? {}),
+        timeoutMinutes: session.timeoutMinutes,
+        coordinationStyle: session.coordinationStyle,
+      },
       synthesis:
         session.finalResult?.integratedContent ??
         session.finalResult?.coordinatorSummary ??
