@@ -30,6 +30,28 @@ interface ModeRow {
   enabled: boolean;
 }
 
+/**
+ * Fold the synthesized report into the session's metadata jsonb under the
+ * `synthesis` key, where `WorldTreeQueryService.getSession` already reads it.
+ *
+ * The synthesis is the coordinator's assembled narrative — it was written only
+ * to report.md on local disk, so losing the file lost the finished output, and
+ * unlike the per-agent contributions it cannot be reconstructed from the DB.
+ * This is the one key the publication service owns; every other key the caller
+ * put in metadata is preserved. A null/absent synthesis adds no key, so a
+ * session that genuinely produced none is not recorded as having an empty one.
+ */
+export function mergeSynthesisIntoMetadata(
+  metadata: Record<string, unknown> | null | undefined,
+  synthesis: string | null | undefined
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...(metadata ?? {}) };
+  if (synthesis != null) {
+    merged['synthesis'] = synthesis;
+  }
+  return merged;
+}
+
 export class SessionPublicationService {
   private db: DatabaseService;
   private modesByName: Map<string, PublishingMode> = new Map();
@@ -109,6 +131,16 @@ export class SessionPublicationService {
   }
 
   async persistSession(session: SessionRecord): Promise<void> {
+    // The synthesized report is otherwise written only to report.md on local
+    // disk — session_publications holds a file:// pointer, not the content — so
+    // losing the file lost the finished output permanently. Store it under
+    // metadata.synthesis, which getSession already reads back
+    // (WorldTreeQueryService.getSession) and which, unlike the ingredients in
+    // session_contributions, is the coordinator's assembled narrative and not
+    // reconstructable from them. metadata.synthesis is the one key this service
+    // owns; callers' own metadata keys are preserved alongside it.
+    const metadata = mergeSynthesisIntoMetadata(session.metadata, session.synthesis);
+
     await this.db.query(
       `INSERT INTO druids_core.coordination_sessions
          (session_id, coordinator_agent_id, realm_id, prompt, status,
@@ -131,7 +163,7 @@ export class SessionPublicationService {
         session.startedAt,
         session.completedAt,
         session.participantAgentIds,
-        JSON.stringify(session.metadata ?? {}),
+        JSON.stringify(metadata),
       ]
     );
   }
