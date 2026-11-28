@@ -2998,7 +2998,7 @@ Use \`get_coordination_session\` to monitor progress.`,
       case 'list_active_sessions':
         try {
           const coordinationService = this.getCoordinationService();
-          const activeSessions = coordinationService.listSessions('active');
+          const activeSessions = await coordinationService.listSessions('active');
           
           let filteredSessions = activeSessions;
           if (args.coordinator_id) {

@@ -89,7 +89,7 @@ router.get('/sessions', async (req: Request, res: Response) => {
     const { status } = req.query;
     console.log('🔍 Listing sessions with status filter:', status);
     
-    const sessions = coordinationService.listSessions(status as string);
+    const sessions = await coordinationService.listSessions(status as string);
     console.log('🔍 Found sessions:', sessions.length);
     
     res.status(200).json(sessions);
