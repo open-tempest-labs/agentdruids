@@ -93,6 +93,28 @@ GITHUB_TOKEN=ghp_...your-token-here...
 
 > `DATABASE_URL` and `REDIS_URL` must use the Docker service hostnames above, not `localhost`.
 
+> **Ollama on Linux hosts.** Ollama runs natively on the host. On Docker Desktop
+> (macOS/Windows), `host.docker.internal` reaches the host's loopback, so a
+> default Ollama install just works. On Linux, `host.docker.internal` maps to
+> the Docker bridge address (`host-gateway`). A default Ollama bound to
+> `127.0.0.1` is unreachable from containers there, even though `localhost`
+> checks on the host pass. Bind it beyond loopback and restrict the port:
+>
+> ```bash
+> sudo systemctl edit ollama      # add the two lines below, then restart
+> # [Service]
+> # Environment="OLLAMA_HOST=0.0.0.0:11434"
+> sudo systemctl restart ollama
+>
+> # Ollama has no authentication: allow only Docker networks to reach it
+> sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp
+> sudo ufw deny 11434/tcp
+> ```
+>
+> Adjust the subnet if your Docker networks use different ranges
+> (`docker network inspect`). `./scripts/dev.sh start` warns when it detects a
+> loopback-only Ollama on Linux.
+
 ### 3. Build Docker images
 
 ```bash

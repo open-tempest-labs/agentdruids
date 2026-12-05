@@ -330,7 +330,7 @@ Core services in Docker Compose:
 - **druids-ui** (port 3004): Frontend React app
 - **druids-redis** (port 6379): Cache and session storage
 - **druids-postgres** (port 5432): Persistent data storage
-- **Ollama** (port 11434): runs **natively on the host**, not in Docker. Containers reach it at `host.docker.internal:11434` (`OLLAMA_BASE_URL`). Install models with `ollama pull`.
+- **Ollama** (port 11434): runs **natively on the host**, not in Docker. Containers reach it at `host.docker.internal:11434` (`OLLAMA_BASE_URL`). Install models with `ollama pull`. On Linux it must listen beyond loopback (`OLLAMA_HOST=0.0.0.0:11434`, firewalled to Docker networks); see README "Ollama on Linux hosts".
 - **druids-prometheus** (port 9090): Metrics collection
 - **druids-grafana** (port 3002): Monitoring dashboards
 

@@ -70,6 +70,10 @@ start_dev() {
     log_info "Building Druids application..."
     $COMPOSE_CMD -f "$COMPOSE_FILE" build druids-app
     
+    # The dockerized Ollama was removed; a container left from an older
+    # checkout would still hold port 11434. Remove it (its volume is kept).
+    remove_legacy_ollama
+
     # Start services
     log_info "Starting all services..."
     $COMPOSE_CMD -f "$COMPOSE_FILE" up -d
@@ -217,6 +221,15 @@ cleanup() {
     fi
 }
 
+# Remove the obsolete druids-ollama container, if an older checkout left one.
+remove_legacy_ollama() {
+    if docker ps -a --format '{{.Names}}' | grep -qx 'druids-ollama'; then
+        log_warning "Removing obsolete druids-ollama container (Ollama now runs natively on the host)"
+        docker rm -f druids-ollama >/dev/null
+        log_info "Its model volume was kept; remove it with: docker volume rm \$(docker volume ls -q | grep druids-ollama-data)"
+    fi
+}
+
 # Check the native host Ollama (optional; only needed for ollama-backed agents).
 # Models are installed with the host's `ollama pull`, never in a container.
 check_ollama_model() {
@@ -230,6 +243,13 @@ check_ollama_model() {
     else
         log_warning "Native Ollama is up but $model is missing. Install it with: ollama pull $model"
     fi
+    # On Linux, containers reach the host via the Docker bridge (host-gateway),
+    # which a loopback-only Ollama does not listen on.
+    if [ "$(uname -s)" = "Linux" ] && command -v ss >/dev/null 2>&1 \
+        && ! ss -ltnH 'sport = :11434' | grep -qvE '127\.0\.0\.1:|\[::1\]:'; then
+        log_warning "Ollama listens on loopback only; containers cannot reach it on Linux."
+        log_warning "Set OLLAMA_HOST=0.0.0.0:11434 (systemctl edit ollama) and firewall port 11434 to Docker networks. See README."
+    fi
 }
 
 # Pull Ollama model into the native host Ollama
@@ -240,6 +260,7 @@ pull_model() {
         log_success "Model $model pulled successfully"
     else
         log_error "Failed to pull model $model (is Ollama installed on the host?)"
+        return 1
     fi
 }
 
