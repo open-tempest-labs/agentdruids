@@ -16,7 +16,7 @@ services:
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-http://localhost:3000,http://localhost:8080,http://localhost:3001}
       - LOG_LEVEL=debug
       - DRUIDS_ENV=docker-dev
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://druids-ollama:11434}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       - OLLAMA_MODEL=qwen2.5:1.5b
       - OLLAMA_TIMEOUT=300000
       # OpenAI API Configuration (enabled)
@@ -93,6 +93,8 @@ services:
 
     networks:
       - druids-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # native Ollama on the host
     depends_on:
       - druids-redis
       - druids-postgres
@@ -311,41 +313,6 @@ services:
       timeout: 10s
       retries: 3
 
-  # Ollama for LLM integration
-  druids-ollama:
-    image: ollama/ollama:latest
-    container_name: druids-ollama
-    ports:
-      - "11434:11434"
-    volumes:
-      - druids-ollama-data:/root/.ollama
-      - ./docker/ollama-init.sh:/ollama-init.sh
-    networks:
-      - druids-network
-    restart: unless-stopped
-    environment:
-      - OLLAMA_HOST=0.0.0.0
-      - OLLAMA_MODELS=qwen2.5:1.5b
-      - OLLAMA_KEEP_ALIVE=24h
-      - OLLAMA_NUM_PARALLEL=4
-      - OLLAMA_MAX_LOADED_MODELS=2
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:11434/api/tags"]
-      interval: 60s
-      timeout: 30s
-      retries: 5
-      start_period: 120s
-    # Default command is already "ollama serve"
-    # command: ["ollama", "serve"]
-    deploy:
-      resources:
-        limits:
-          memory: 4G
-          cpus: '2.0'
-        reservations:
-          memory: 2G
-          cpus: '1.0'
-
   # MCP Gateway (for external MCP client integration)
   druids-mcp-gateway:
     build:
@@ -367,7 +334,7 @@ services:
       - OPENAI_DEFAULT_MODEL=gpt-4
       - OPENAI_TIMEOUT=60000
       # Ollama Configuration (fallback for local development)
-      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://druids-ollama:11434}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
       - OLLAMA_MODEL=qwen2.5:1.5b
       - OLLAMA_TIMEOUT=300000
       - DATABASE_URL=postgresql://druids_user:druids_pass_dev@druids-postgres:5432/druids
@@ -384,6 +351,8 @@ services:
       - /app/node_modules
     networks:
       - druids-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # native Ollama on the host
     depends_on:
       - druids-app
     restart: unless-stopped
@@ -429,8 +398,6 @@ volumes:
   druids-redis-data:
     driver: local
   druids-postgres-data:
-    driver: local
-  druids-ollama-data:
     driver: local
   druids-prometheus-data:
     driver: local

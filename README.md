@@ -83,7 +83,9 @@ LLM_PROVIDER=openai
 OPENAI_API_KEY=sk-...your-key-here...
 
 # Docker service URLs — use these exactly as written
-OLLAMA_BASE_URL=http://druids-ollama:11434
+# Upgrading: replace http://druids-ollama:11434 in your existing .env with the URL below.
+# Keep any intentionally configured remote Ollama URL instead.
+OLLAMA_BASE_URL=http://host.docker.internal:11434   # native Ollama on the host
 DATABASE_URL=postgresql://druids_user:druids_pass_dev@druids-postgres:5432/druids
 REDIS_URL=redis://:druids_redis_dev@druids-redis:6379
 
@@ -92,6 +94,28 @@ GITHUB_TOKEN=ghp_...your-token-here...
 ```
 
 > `DATABASE_URL` and `REDIS_URL` must use the Docker service hostnames above, not `localhost`.
+
+> **Ollama on Linux hosts.** Ollama runs natively on the host. On Docker Desktop
+> (macOS/Windows), `host.docker.internal` reaches the host's loopback, so a
+> default Ollama install just works. On Linux, `host.docker.internal` maps to
+> the Docker bridge address (`host-gateway`). A default Ollama bound to
+> `127.0.0.1` is unreachable from containers there, even though `localhost`
+> checks on the host pass. Bind it beyond loopback and restrict the port:
+>
+> ```bash
+> sudo systemctl edit ollama      # add the two lines below, then restart
+> # [Service]
+> # Environment="OLLAMA_HOST=0.0.0.0:11434"
+> sudo systemctl restart ollama
+>
+> # Ollama has no authentication: allow only Docker networks to reach it
+> sudo ufw allow from 172.16.0.0/12 to any port 11434 proto tcp
+> sudo ufw deny 11434/tcp
+> ```
+>
+> Adjust the subnet if your Docker networks use different ranges
+> (`docker network inspect`). `./scripts/dev.sh start` warns when it detects a
+> loopback-only Ollama on Linux.
 
 ### 3. Build Docker images
 

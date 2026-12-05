@@ -117,7 +117,7 @@ druids-ps() {
 }
 
 druids-stats() {
-  docker stats druids-app druids-mcp druids-ui druids-redis druids-postgres druids-ollama
+  docker stats druids-app druids-mcp druids-ui druids-redis druids-postgres
 }
 
 druids-shell-app() {

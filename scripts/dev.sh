@@ -70,6 +70,10 @@ start_dev() {
     log_info "Building Druids application..."
     $COMPOSE_CMD -f "$COMPOSE_FILE" build druids-app
     
+    # The dockerized Ollama was removed; a container left from an older
+    # checkout would still hold port 11434. Remove it (its volume is kept).
+    remove_legacy_ollama
+
     # Start services
     log_info "Starting all services..."
     $COMPOSE_CMD -f "$COMPOSE_FILE" up -d
@@ -117,7 +121,7 @@ show_status() {
     echo -e "🔗 MCP Gateway:    ${GREEN}http://localhost:3001${NC}"
     echo -e "💾 Redis:          ${GREEN}localhost:6379${NC}"
     echo -e "🐘 PostgreSQL:     ${GREEN}localhost:5432${NC}"
-    echo -e "🤖 Ollama:         ${GREEN}http://localhost:11434${NC}"
+    echo -e "🤖 Ollama (native): ${GREEN}http://localhost:11434${NC}"
     echo -e "📊 Prometheus:     ${GREEN}http://localhost:9090${NC}"
     echo -e "📈 Grafana:        ${GREEN}http://localhost:3002${NC} (admin:druids_admin)"
     
@@ -217,60 +221,46 @@ cleanup() {
     fi
 }
 
-# Check Ollama model availability
-check_ollama_model() {
-    local max_attempts=12
-    local attempt=1
-    
-    while [ $attempt -le $max_attempts ]; do
-        if curl -s http://localhost:11434/api/tags >/dev/null 2>&1; then
-            local models_response=$(curl -s http://localhost:11434/api/tags)
-            
-            if echo "$models_response" | grep -q "qwen2.5:1.5b"; then
-                log_success "Model qwen2.5:1.5b is available"
-                
-                # Test the model
-                local test_response=$(curl -s -X POST http://localhost:11434/api/generate \
-                    -H "Content-Type: application/json" \
-                    -d '{"model":"qwen2.5:1.5b","prompt":"Hello","stream":false,"options":{"num_predict":10}}' \
-                    2>/dev/null || echo '{"error":"test failed"}')
-                
-                if echo "$test_response" | grep -q '"response"'; then
-                    log_success "Model qwen2.5:1.5b is responding correctly"
-                else
-                    log_warning "Model qwen2.5:1.5b loaded but may need warming up"
-                fi
-                return 0
-            else
-                log_info "Model qwen2.5:1.5b not found, waiting for initialization..."
-            fi
-        else
-            log_info "Ollama service not ready, waiting..."
-        fi
-        
-        if [ $attempt -eq $max_attempts ]; then
-            log_warning "Model check timed out. You may need to manually pull the model:"
-            log_warning "docker exec druids-ollama ollama pull qwen2.5:1.5b"
-            break
-        fi
-        
-        sleep 15
-        ((attempt++))
-    done
+# Remove the obsolete druids-ollama container, if an older checkout left one.
+remove_legacy_ollama() {
+    if docker ps -a --format '{{.Names}}' | grep -qx 'druids-ollama'; then
+        log_warning "Removing obsolete druids-ollama container (Ollama now runs natively on the host)"
+        docker rm -f druids-ollama >/dev/null
+        log_info "Its model volume was kept; remove it with: docker volume rm \$(docker volume ls -q | grep druids-ollama-data)"
+    fi
 }
 
-# Pull Ollama model manually
-pull_model() {
-    log_info "Manually pulling qwen2.5:1.5b model..."
-    check_compose
-    cd "$PROJECT_ROOT"
-    
-    $COMPOSE_CMD -f "$COMPOSE_FILE" exec druids-ollama ollama pull qwen2.5:1.5b
-    
-    if [ $? -eq 0 ]; then
-        log_success "Model qwen2.5:1.5b pulled successfully"
+# Check the native host Ollama (optional; only needed for ollama-backed agents).
+# Models are installed with the host's `ollama pull`, never in a container.
+check_ollama_model() {
+    local model="${OLLAMA_MODEL:-qwen2.5:1.5b}"
+    if ! curl -s -f --max-time 3 http://localhost:11434/api/tags >/dev/null 2>&1; then
+        log_warning "Native Ollama not reachable on localhost:11434 (only needed for ollama-backed agents)"
+        return 0
+    fi
+    if curl -s http://localhost:11434/api/tags | grep -q "\"$model\""; then
+        log_success "Native Ollama is up; model $model is available"
     else
-        log_error "Failed to pull model qwen2.5:1.5b"
+        log_warning "Native Ollama is up but $model is missing. Install it with: ollama pull $model"
+    fi
+    # On Linux, containers reach the host via the Docker bridge (host-gateway),
+    # which a loopback-only Ollama does not listen on.
+    if [ "$(uname -s)" = "Linux" ] && command -v ss >/dev/null 2>&1 \
+        && ! ss -ltnH 'sport = :11434' | grep -qvE '127\.0\.0\.1:|\[::1\]:'; then
+        log_warning "Ollama listens on loopback only; containers cannot reach it on Linux."
+        log_warning "Set OLLAMA_HOST=0.0.0.0:11434 (systemctl edit ollama) and firewall port 11434 to Docker networks. See README."
+    fi
+}
+
+# Pull Ollama model into the native host Ollama
+pull_model() {
+    local model="${OLLAMA_MODEL:-qwen2.5:1.5b}"
+    log_info "Pulling $model into the native Ollama..."
+    if ollama pull "$model"; then
+        log_success "Model $model pulled successfully"
+    else
+        log_error "Failed to pull model $model (is Ollama installed on the host?)"
+        return 1
     fi
 }
 
@@ -348,7 +338,7 @@ show_help() {
     echo "  status             Show status of all services"
     echo "  logs [service]     View logs (all services or specific service)"
     echo "  exec <service> <cmd>  Execute command in container"
-    echo "  pull-model         Manually pull qwen2.5:1.5b model"
+    echo "  pull-model         Pull the default model into the native Ollama"
     echo "  test-llm           Test LLM functionality"
     echo "  cleanup            Remove all containers, volumes, and images"
     echo "  help               Show this help message"

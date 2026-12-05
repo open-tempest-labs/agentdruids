@@ -80,9 +80,9 @@ run_integration_tests() {
     
     cd "$PROJECT_ROOT"
     
-    # Start dependencies (Redis, PostgreSQL, Ollama)
+    # Start dependencies (Redis, PostgreSQL). Ollama runs natively on the host.
     log_info "Starting test dependencies..."
-    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d druids-redis druids-postgres druids-ollama
+    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d druids-redis druids-postgres
     
     # Wait for dependencies
     log_info "Waiting for dependencies to be ready..."
@@ -93,7 +93,7 @@ run_integration_tests() {
         -e NODE_ENV=test \
         -e DATABASE_URL=postgresql://druids_user:druids_pass_dev@druids-postgres:5432/druids \
         -e REDIS_URL=redis://druids-redis:6379 \
-        -e OLLAMA_URL=http://druids-ollama:11434 \
+        -e OLLAMA_BASE_URL=http://host.docker.internal:11434 \
         druids-app npm run test:integration
     
     # Stop dependencies
@@ -140,7 +140,7 @@ run_tests_with_coverage() {
     
     # Start dependencies for integration tests
     log_info "Starting test dependencies..."
-    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d druids-redis druids-postgres druids-ollama
+    $COMPOSE_CMD -f "$COMPOSE_FILE" up -d druids-redis druids-postgres
     
     # Wait for dependencies
     sleep 10
@@ -150,7 +150,7 @@ run_tests_with_coverage() {
         -e NODE_ENV=test \
         -e DATABASE_URL=postgresql://druids_user:druids_pass_dev@druids-postgres:5432/druids \
         -e REDIS_URL=redis://druids-redis:6379 \
-        -e OLLAMA_URL=http://druids-ollama:11434 \
+        -e OLLAMA_BASE_URL=http://host.docker.internal:11434 \
         druids-app npm run test:coverage
     
     # Stop dependencies
