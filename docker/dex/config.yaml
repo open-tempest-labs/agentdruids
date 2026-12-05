@@ -50,6 +50,17 @@ staticClients:
     redirectURIs:
       - http://127.0.0.1:8080/oauth_callback
       - http://localhost:8080/oauth_callback
+  # agentrealm terminal/ACP clients (remote realm nodes). Public client.
+  # - Device authorization grant (RFC 8628) for terminals, incl. headless/SSH:
+  #   Dex requires its device callback (<issuer path>/device/callback) as a
+  #   registered redirect URI for device flow.
+  # - Loopback redirect reserved for a future browser PKCE login.
+  - id: agentrealm
+    name: agentrealm
+    public: true
+    redirectURIs:
+      - /dex/device/callback   # issuer path prefix (/dex) + /device/callback
+      - http://127.0.0.1:8765/callback
 
 # Static dev users (password connector). Both use dev password "druids".
 enablePasswordDB: true
