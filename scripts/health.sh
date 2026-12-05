@@ -188,9 +188,9 @@ check_all_services() {
         all_healthy=false
     fi
     
-    # Ollama
+    # Ollama (native on the host; optional, so a miss is a warning, not a failure)
     if ! check_http_health "Ollama" "$OLLAMA_URL/api/tags"; then
-        all_healthy=false
+        echo -e "  ⚠️  Native Ollama: ${YELLOW}not reachable (only needed for ollama-backed agents)${NC}"
     else
         # Additional check for qwen2.5:1.5b model
         local models_response=$(curl -s "$OLLAMA_URL/api/tags" 2>/dev/null || echo '{"models":[]}')
@@ -394,7 +394,7 @@ export_metrics() {
       "url": "$OLLAMA_URL"
     }
   },
-  "overall_healthy": $([ "$main_api_healthy" = "true" ] && [ "$mcp_healthy" = "true" ] && [ "$redis_healthy" = "true" ] && [ "$postgres_healthy" = "true" ] && [ "$ollama_healthy" = "true" ] && echo "true" || echo "false")
+  "overall_healthy": $([ "$main_api_healthy" = "true" ] && [ "$mcp_healthy" = "true" ] && [ "$redis_healthy" = "true" ] && [ "$postgres_healthy" = "true" ] && echo "true" || echo "false")
 }
 EOF
     

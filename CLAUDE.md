@@ -123,7 +123,7 @@ docker-compose build druids-app --no-cache && docker-compose --env-file .env up 
 
 ### Docker Environment Management (PRIMARY WORKFLOW)
 ```bash
-# Start all services (auto-downloads Ollama model on first run)
+# Start all services (Ollama runs natively on the host; see "Ollama" below)
 ./scripts/dev.sh start
 
 # Stop all services
@@ -330,7 +330,7 @@ Core services in Docker Compose:
 - **druids-ui** (port 3004): Frontend React app
 - **druids-redis** (port 6379): Cache and session storage
 - **druids-postgres** (port 5432): Persistent data storage
-- **druids-ollama** (port 11434): Local LLM (qwen2.5:1.5b)
+- **Ollama** (port 11434): runs **natively on the host**, not in Docker. Containers reach it at `host.docker.internal:11434` (`OLLAMA_BASE_URL`). Install models with `ollama pull`.
 - **druids-prometheus** (port 9090): Metrics collection
 - **druids-grafana** (port 3002): Monitoring dashboards
 
@@ -422,7 +422,7 @@ realmAccess: {
 ```
 
 ### 7. Docker Development Requirements and Gotchas
-**CRITICAL:** This project REQUIRES Docker for development. Do not attempt to run services directly with npm commands on your host machine - you will encounter missing dependencies (Redis, Postgres, Ollama).
+**CRITICAL:** This project REQUIRES Docker for development. Do not attempt to run services directly with npm commands on your host machine - you will encounter missing dependencies (Redis, Postgres). Ollama is the exception: it always runs natively on the host.
 
 Common Docker issues:
 - **Code changes not appearing:** Rebuild with `--no-cache` flag: `docker-compose build druids-app --no-cache`
@@ -704,7 +704,6 @@ docker-compose --env-file .env up -d
 **Solution:**
 ```bash
 ./scripts/health.sh detailed
-./scripts/dev.sh logs druids-ollama
 ./scripts/dev.sh pull-model  # Manually pull if needed
 ```
 

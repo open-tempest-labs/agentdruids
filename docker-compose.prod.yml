@@ -16,15 +16,16 @@ services:
       - DRUIDS_ENV=docker-prod
       - DATABASE_URL=postgresql://druids_user:${POSTGRES_PASSWORD}@druids-postgres:5432/druids
       - REDIS_URL=redis://druids-redis:6379
-      - OLLAMA_URL=http://druids-ollama:11434
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
     volumes:
       - druids-data:/app/data
     networks:
       - druids-network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # native Ollama on the host
     depends_on:
       - druids-redis
       - druids-postgres
-      - druids-ollama
     restart: unless-stopped
     deploy:
       resources:
@@ -71,23 +72,6 @@ services:
           memory: 512M
           cpus: '0.5'
 
-  # Ollama for production
-  druids-ollama:
-    image: ollama/ollama:latest
-    container_name: druids-ollama-prod
-    volumes:
-      - druids-ollama-data:/root/.ollama
-    networks:
-      - druids-network
-    restart: unless-stopped
-    environment:
-      - OLLAMA_HOST=0.0.0.0
-    deploy:
-      resources:
-        limits:
-          memory: 2G
-          cpus: '1.0'
-
   # Nginx reverse proxy
   druids-nginx:
     image: nginx:alpine
@@ -110,8 +94,6 @@ volumes:
   druids-redis-data:
     driver: local
   druids-postgres-data:
-    driver: local
-  druids-ollama-data:
     driver: local
 
 networks:

@@ -43,7 +43,7 @@ alias druids-lint-fix="docker-compose -f $DRUIDS_ROOT/docker-compose.yml exec dr
 
 # Container management
 alias druids-ps="docker-compose -f $DRUIDS_ROOT/docker-compose.yml ps"
-alias druids-stats="docker stats druids-app druids-mcp druids-ui druids-redis druids-postgres druids-ollama"
+alias druids-stats="docker stats druids-app druids-mcp druids-ui druids-redis druids-postgres"
 alias druids-shell-app="docker-compose -f $DRUIDS_ROOT/docker-compose.yml exec druids-app /bin/sh"
 alias druids-shell-mcp="docker-compose -f $DRUIDS_ROOT/docker-compose.yml exec druids-mcp /bin/sh"
 

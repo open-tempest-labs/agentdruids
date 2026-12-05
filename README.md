@@ -83,7 +83,7 @@ LLM_PROVIDER=openai
 OPENAI_API_KEY=sk-...your-key-here...
 
 # Docker service URLs — use these exactly as written
-OLLAMA_BASE_URL=http://druids-ollama:11434
+OLLAMA_BASE_URL=http://host.docker.internal:11434   # native Ollama on the host
 DATABASE_URL=postgresql://druids_user:druids_pass_dev@druids-postgres:5432/druids
 REDIS_URL=redis://:druids_redis_dev@druids-redis:6379
 
